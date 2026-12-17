@@ -56,6 +56,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
@@ -721,17 +722,72 @@ class MeetingControllerTest {
                 .andExpect(jsonPath("$.code").value("MEETING_CAPACITY_UPDATE_LOCKED"));
         mockMvc.perform(meetingUpdate(meetingId, token, "{\"name\":\"정원 유지\"}"))
                 .andExpect(status().isNoContent());
+    }
 
+    @Test
+    void finalConfirmationBlocksMeetingUpdatesAndDedicatedCoverChanges() throws Exception {
+        String token = signupAndGetAccessToken("update-confirmed-meeting", "updatehost");
         String confirmedInvite = createMeetingAndGetInviteCode(token, defaultCreateMeetingRequest(6));
         Long confirmedId = getMeetingId(confirmedInvite);
+        String coverKey = "meeting-covers/confirmed.jpg";
+        jdbcTemplate.update("update meetings set description = ?, cover_image_key = ? where id = ?",
+                "기존 설명", coverKey, confirmedId);
         joinGuest(confirmedInvite, "editthree");
         confirmMeeting(confirmedId, confirmedInvite, token);
 
-        mockMvc.perform(meetingUpdate(confirmedId, token, "{\"maxParticipants\":5}"))
+        for (String request : List.of("{\"maxParticipants\":5}", "{\"name\":\"확정 모임\"}",
+                "{\"description\":null}", "{\"coverAction\":\"DELETE\"}")) {
+            mockMvc.perform(meetingUpdate(confirmedId, token, request))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("MEETING_ALREADY_CONFIRMED"));
+        }
+
+        var cover = new MockMultipartFile("coverImage", "new.png", MediaType.IMAGE_PNG_VALUE, pngImage());
+        mockMvc.perform(meetingUpdate(confirmedId, token, "{\"coverAction\":\"REPLACE\"}").file(cover))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("MEETING_CAPACITY_UPDATE_LOCKED"));
-        mockMvc.perform(meetingUpdate(confirmedId, token, "{\"name\":\"확정 모임\"}"))
-                .andExpect(status().isNoContent());
+                .andExpect(jsonPath("$.code").value("MEETING_ALREADY_CONFIRMED"));
+        mockMvc.perform(multipart(HttpMethod.PUT, "/api/meetings/{meetingId}/cover-image", confirmedId)
+                        .file(cover)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEETING_ALREADY_CONFIRMED"));
+        mockMvc.perform(delete("/api/meetings/{meetingId}/cover-image", confirmedId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEETING_ALREADY_CONFIRMED"));
+
+        verifyNoInteractions(meetingCoverStorage);
+        assertThat(jdbcTemplate.queryForMap(
+                "select name, description, max_participants, cover_image_key from meetings where id = ?", confirmedId))
+                .containsEntry("name", "weekend-meeting")
+                .containsEntry("description", "기존 설명")
+                .containsEntry("max_participants", 6)
+                .containsEntry("cover_image_key", coverKey);
+    }
+
+    @Test
+    void meetingUpdateRechecksFinalConfirmationAfterCoverUpload() throws Exception {
+        String token = signupAndGetAccessToken("update-confirmation-race", "updatehost");
+        String inviteCode = createMeetingAndGetInviteCode(token, defaultCreateMeetingRequest(6));
+        Long meetingId = getMeetingId(inviteCode);
+        joinGuest(inviteCode, "confirmrace");
+        doAnswer(invocation -> {
+            confirmMeeting(meetingId, inviteCode, token);
+            return null;
+        }).when(meetingCoverStorage).put(anyString(), any(byte[].class));
+
+        var cover = new MockMultipartFile("coverImage", "new.png", MediaType.IMAGE_PNG_VALUE, pngImage());
+        mockMvc.perform(meetingUpdate(meetingId, token,
+                        "{\"name\":\"새 모임\",\"coverAction\":\"REPLACE\"}").file(cover))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEETING_ALREADY_CONFIRMED"));
+
+        var uploadedKey = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(meetingCoverStorage).put(uploadedKey.capture(), any(byte[].class));
+        verify(meetingCoverStorage).delete(uploadedKey.getValue());
+        assertThat(jdbcTemplate.queryForMap("select name, cover_image_key from meetings where id = ?", meetingId))
+                .containsEntry("name", "weekend-meeting")
+                .containsEntry("cover_image_key", null);
     }
 
     @Test
@@ -815,8 +871,21 @@ class MeetingControllerTest {
         assertThat(op.at("/responses/204/content").isMissingNode()).isTrue();
         assertThat(op.at("/responses/204/headers/X-Trace-Id/schema/format").asText()).isEqualTo("uuid");
         var conflicts = op.at("/responses/409/content/application~1problem+json/examples");
-        for (String code : List.of("MEETING_CAPACITY_UPDATE_LOCKED", "MEETING_CAPACITY_BELOW_PARTICIPANT_COUNT")) {
+        for (String code : List.of("MEETING_ALREADY_CONFIRMED", "MEETING_CAPACITY_UPDATE_LOCKED",
+                "MEETING_CAPACITY_BELOW_PARTICIPANT_COUNT")) {
             assertThat(conflicts.at("/" + code + "/value/code").asText()).isEqualTo(code);
+        }
+        var cover = docs.at("/paths/~1api~1meetings~1{meetingId}~1cover-image");
+        for (String method : List.of("put", "delete")) {
+            var forbidden = cover.at("/" + method + "/responses/403/content/application~1problem+json/examples");
+            for (String code : List.of("MEETING_COVER_IMAGE_MODIFICATION_FORBIDDEN", "ONBOARDING_REQUIRED")) {
+                assertThat(forbidden.at("/" + code + "/value/code").asText()).isEqualTo(code);
+            }
+            var conflict = cover.at("/" + method
+                    + "/responses/409/content/application~1problem+json/examples/MEETING_ALREADY_CONFIRMED/value");
+            assertThat(conflict.path("code").asText()).isEqualTo("MEETING_ALREADY_CONFIRMED");
+            assertThat(conflict.path("status").asInt()).isEqualTo(409);
+            assertThat(conflict.path("instance").asText()).isEqualTo("/api/meetings/17/cover-image");
         }
     }
 

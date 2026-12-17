@@ -69,8 +69,9 @@ general best practice into domain policy.
   the existing meeting JSON and an optional cover file; the response returns the
   same `meetingId` and `inviteCode` as JSON creation. The server does
   not expose a separate pre-upload endpoint or retain uploaded originals.
-- Temporary MVP policy: the host may later replace or delete the cover through a
-  dedicated authenticated API. The invite-link meeting view may read the cover.
+- Temporary MVP policy: the host may replace or delete the cover through a
+  dedicated authenticated API before final confirmation. The invite-link meeting
+  view may read the cover.
   Meeting creation commits the meeting and host data before optional cover
   processing. A received cover's decoding, upload or attachment failure does not
   delete the created meeting: return the existing 201 response and use no cover.
@@ -82,10 +83,11 @@ general best practice into domain policy.
   object key only to distinguish browser cache entries. It is not a new database
   field or object-storage path. Clients use the new URL returned by replacement.
   Decode images and call S3 outside database transactions. Reads copy only the
-  key from a short read transaction. Replacement checks authority before upload,
-  then rechecks the active user and host under the meeting lock to store the new
-  key and the current old-key cleanup task in the same database transaction.
-  Initial attachment must not overwrite an already-attached replacement.
+  key from a short read transaction. Replacement checks authority and final
+  confirmation before upload, then rechecks the active user, host, and final
+  confirmation under the meeting lock to store the new key and the current
+  old-key cleanup task in the same database transaction. Initial attachment
+  must not overwrite an already-attached replacement or modify a finalized meeting.
 - After the local transaction fully returns, attempt old-object cleanup once.
   Delete an unused new object after a confirmed attachment rollback, and queue
   failed deletion for the existing cleanup scheduler. Do not blindly delete on
@@ -149,16 +151,17 @@ general best practice into domain policy.
 ## Meeting Information Updates
 
 - Only the authenticated host may update the meeting name, description, maximum
-  participant count, and cover through `PATCH /api/meetings/{meetingId}`.
-  Name, description, and cover can change after the response deadline and
-  after partial or final confirmation.
+  participant count, and cover through `PATCH /api/meetings/{meetingId}` before
+  final confirmation. The response deadline and partial confirmation do not
+  block editing. After final confirmation, the update API and the dedicated
+  cover replacement and deletion APIs return `409 MEETING_ALREADY_CONFIRMED`.
 - Omitted name and description retain their stored values. An explicit null
   or blank description removes it. Name and description use the creation
   length limits.
 - Lock the meeting row for updates, then validate any capacity change against
   the current participant count. A new capacity is 2 to 20, includes the host,
-  and cannot be less than the current count. A full or finally confirmed
-  meeting cannot change its capacity. A stored capacity of one is valid when
+  and cannot be less than the current count. A full meeting cannot change its
+  capacity. A stored capacity of one is valid when
   another field is edited without changing the capacity.
 - When an allowed capacity reduction makes a meeting full, the next place-view
   request follows the existing actual-travel-time calculation rules.
@@ -167,7 +170,7 @@ general best practice into domain policy.
   Cover actions are keep, replace, and delete. Deleting an absent cover has
   the same result as deleting an existing one.
 - Decode and upload a replacement before the database transaction. Recheck
-  host authority and capacity under the meeting lock and commit the basic
+  host authority, final confirmation, and capacity under the meeting lock and commit the basic
   fields, cover key and old-key cleanup task together. An upload failure or
   confirmed database rollback leaves the prior details and cover unchanged.
   Use the existing compensation and orphan recovery for unused uploaded

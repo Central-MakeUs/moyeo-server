@@ -40,6 +40,16 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Meeting", description = "모임 생성, 초대 코드 조회, 회원·게스트 참여 API")
 public class MeetingController {
 
+    private static final String COVER_ONBOARDING_REQUIRED_EXAMPLE = """
+            {"type":"urn:moyeo:problem:onboarding-required","title":"Onboarding required","status":403,"detail":"Nickname onboarding must be completed first.","instance":"/api/meetings/17/cover-image","code":"ONBOARDING_REQUIRED"}
+            """;
+    private static final String COVER_MODIFICATION_FORBIDDEN_EXAMPLE = """
+            {"type":"urn:moyeo:problem:meeting-cover-image-modification-forbidden","title":"모임 커버 이미지 수정 권한 없음","status":403,"detail":"모임 방장만 커버 이미지를 수정하거나 삭제할 수 있습니다.","instance":"/api/meetings/17/cover-image","code":"MEETING_COVER_IMAGE_MODIFICATION_FORBIDDEN"}
+            """;
+    private static final String COVER_ALREADY_CONFIRMED_EXAMPLE = """
+            {"type":"urn:moyeo:problem:meeting-already-confirmed","title":"Meeting already confirmed","status":409,"detail":"A confirmed meeting cannot be changed.","instance":"/api/meetings/17/cover-image","code":"MEETING_ALREADY_CONFIRMED"}
+            """;
+
     private final MeetingService meetingService;
 
     private final MeetingCoverApplicationService coverApplicationService;
@@ -117,12 +127,12 @@ public class MeetingController {
     @SecurityRequirement(name = "bearerAuth")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "방장 모임 정보 수정", description = """
-            닉네임 온보딩을 완료한 방장이 모임 이름·설명·최대 참여 인원·커버 사진을 함께 수정합니다.
+            닉네임 온보딩을 완료한 방장이 최종 확정 전에 모임 이름·설명·최대 참여 인원·커버 사진을 함께 수정합니다.
             `request`는 필수 application/json 파트입니다. 이름, 설명, 정원은 생략하면 유지하고,
             설명은 null이나 공백을 보내면 지웁니다. 이름과 정원은 null을 허용하지 않습니다.
-            정원은 방장 포함 2~20명이며, 현재 참여 인원보다 작을 수 없습니다. 이미 정원이 찼거나
-            모임이 최종 확정되면 정원 변경만 막습니다. 기존 정원을 유지하려면 해당 필드를 생략합니다.
-            마감 또는 일부 확정 상태만으로는 수정이 제한되지 않습니다.
+            정원은 방장 포함 2~20명이며, 현재 참여 인원보다 작을 수 없습니다. 이미 정원이 찼으면
+            정원 변경이 제한됩니다. 기존 정원을 유지하려면 해당 필드를 생략합니다.
+            마감 또는 일부 확정 상태에서는 수정할 수 있습니다. 최종 확정된 모임의 수정은 409를 반환합니다.
 
             커버 동작은 KEEP(기본값), REPLACE, DELETE 중 하나입니다. REPLACE에만 coverImage 파일을
             함께 보냅니다. 파일의 디코딩, 업로드 또는 모임 정보 저장에 실패하면 변경 전체가 적용되지
@@ -218,11 +228,14 @@ public class MeetingController {
                                     {"type":"urn:moyeo:problem:meeting-not-found","title":"모임 없음","status":404,"detail":"해당 모임을 찾을 수 없습니다.","instance":"/api/meetings/17","code":"MEETING_NOT_FOUND"}
                                     """)
                     })),
-            @ApiResponse(responseCode = "409", description = "정원 변경 충돌", content = @Content(
+            @ApiResponse(responseCode = "409", description = "최종 확정 또는 정원 변경 충돌", content = @Content(
                     mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                     examples = {
+                            @ExampleObject(name = "MEETING_ALREADY_CONFIRMED", value = """
+                                    {"type":"urn:moyeo:problem:meeting-already-confirmed","title":"Meeting already confirmed","status":409,"detail":"A confirmed meeting cannot be changed.","instance":"/api/meetings/17","code":"MEETING_ALREADY_CONFIRMED"}
+                                    """),
                             @ExampleObject(name = "MEETING_CAPACITY_UPDATE_LOCKED", value = """
-                                    {"type":"urn:moyeo:problem:meeting-capacity-update-locked","title":"모임 정원 변경 불가","status":409,"detail":"정원이 찼거나 최종 확정된 모임은 최대 참여 인원을 변경할 수 없습니다.","instance":"/api/meetings/17","code":"MEETING_CAPACITY_UPDATE_LOCKED"}
+                                    {"type":"urn:moyeo:problem:meeting-capacity-update-locked","title":"모임 정원 변경 불가","status":409,"detail":"정원이 찬 모임은 최대 참여 인원을 변경할 수 없습니다.","instance":"/api/meetings/17","code":"MEETING_CAPACITY_UPDATE_LOCKED"}
                                     """),
                             @ExampleObject(name = "MEETING_CAPACITY_BELOW_PARTICIPANT_COUNT", value = """
                                     {"type":"urn:moyeo:problem:meeting-capacity-below-participant-count","title":"현재 참여 인원보다 작은 정원","status":409,"detail":"최대 참여 인원은 현재 참여 인원보다 작을 수 없습니다.","instance":"/api/meetings/17","code":"MEETING_CAPACITY_BELOW_PARTICIPANT_COUNT"}
@@ -1198,7 +1211,7 @@ public class MeetingController {
     }
 
     @PutMapping(value = "/{meetingId}/cover-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "모임 커버 사진 교체", description = "임시 MVP 정책상 방장만 최대 10MB, 13MP이고 한 변이 8,000px 이하인 JPEG/PNG 커버 사진을 교체할 수 있습니다. 성공 응답의 coverImageUrl은 새로 저장된 이미지의 상대 조회 경로입니다. 프론트는 기존 <img src>를 이 값에 API 서버 주소를 붙인 URL로 교체합니다.")
+    @Operation(summary = "모임 커버 사진 교체", description = "방장은 최종 확정 전에 최대 10MB, 13MP이고 한 변이 8,000px 이하인 JPEG/PNG 커버 사진을 교체할 수 있습니다. 성공 응답의 coverImageUrl은 새로 저장된 이미지의 상대 조회 경로입니다. 프론트는 기존 <img src>를 이 값에 API 서버 주소를 붙인 URL로 교체합니다.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "커버 사진 교체 성공"),
@@ -1228,7 +1241,15 @@ public class MeetingController {
                     })),
             @ApiResponse(responseCode = "413", description = "커버 파일 10MB, 원본 이미지 13MP 또는 한 변 8,000px 제한 초과"),
             @ApiResponse(responseCode = "415", description = "지원하지 않는 형식 또는 손상된 커버 파일"),
-            @ApiResponse(responseCode = "403", description = "방장 권한 없음"),
+            @ApiResponse(responseCode = "403", description = "방장 권한 또는 닉네임 온보딩 필요", content = @Content(
+                    mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    examples = {
+                            @ExampleObject(name = "MEETING_COVER_IMAGE_MODIFICATION_FORBIDDEN", value = COVER_MODIFICATION_FORBIDDEN_EXAMPLE),
+                            @ExampleObject(name = "ONBOARDING_REQUIRED", value = COVER_ONBOARDING_REQUIRED_EXAMPLE)
+                    })),
+            @ApiResponse(responseCode = "409", description = "최종 확정된 모임", content = @Content(
+                    mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    examples = @ExampleObject(name = "MEETING_ALREADY_CONFIRMED", value = COVER_ALREADY_CONFIRMED_EXAMPLE))),
             @ApiResponse(responseCode = "500", description = "서버의 커버 파일 읽기·변환 또는 저장 실패"),
             @ApiResponse(responseCode = "503", description = "커버 이미지 저장소 일시 이용 불가")
     })
@@ -1242,12 +1263,20 @@ public class MeetingController {
 
     @DeleteMapping("/{meetingId}/cover-image")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "모임 커버 사진 삭제", description = "임시 MVP 정책상 방장만 모임 커버 사진을 삭제할 수 있습니다.")
+    @Operation(summary = "모임 커버 사진 삭제", description = "방장은 최종 확정 전에 모임 커버 사진을 삭제할 수 있습니다.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
             @ApiResponse(responseCode = "204", description = "커버 사진 삭제 성공"),
-            @ApiResponse(responseCode = "403", description = "방장 권한 없음"),
-            @ApiResponse(responseCode = "404", description = "삭제할 커버 사진 없음")
+            @ApiResponse(responseCode = "403", description = "방장 권한 또는 닉네임 온보딩 필요", content = @Content(
+                    mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    examples = {
+                            @ExampleObject(name = "MEETING_COVER_IMAGE_MODIFICATION_FORBIDDEN", value = COVER_MODIFICATION_FORBIDDEN_EXAMPLE),
+                            @ExampleObject(name = "ONBOARDING_REQUIRED", value = COVER_ONBOARDING_REQUIRED_EXAMPLE)
+                    })),
+            @ApiResponse(responseCode = "404", description = "삭제할 커버 사진 없음"),
+            @ApiResponse(responseCode = "409", description = "최종 확정된 모임", content = @Content(
+                    mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    examples = @ExampleObject(name = "MEETING_ALREADY_CONFIRMED", value = COVER_ALREADY_CONFIRMED_EXAMPLE)))
     })
     public void deleteCoverImage(
             @PathVariable Long meetingId,

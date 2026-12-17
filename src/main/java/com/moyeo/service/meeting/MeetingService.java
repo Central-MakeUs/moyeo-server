@@ -162,12 +162,13 @@ public class MeetingService {
         Meeting meeting = meetingRepository.findById(meetingId)
                 .orElseThrow(() -> new MoyeoException(CommonErrorCode.INVALID_REQUEST));
         validateCoverModificationAuthority(meeting, member);
+        validateNotFinallyConfirmed(meeting);
     }
 
-    public void validateUpdateAuthority(Long meetingId, AuthenticatedMember member) {
+    public void validateMeetingUpdate(Long meetingId, AuthenticatedMember member) {
         Meeting meeting = meetingRepository.findById(meetingId)
                 .orElseThrow(() -> new MoyeoException(MeetingErrorCode.MEETING_NOT_FOUND));
-        validateUpdateAuthority(meeting, member);
+        validateMeetingUpdate(meeting, member);
     }
 
     @Transactional
@@ -178,7 +179,7 @@ public class MeetingService {
         findActiveUserForUpdate(member.userId());
         Meeting meeting = meetingRepository.findByIdForUpdate(meetingId)
                 .orElseThrow(() -> new MoyeoException(MeetingErrorCode.MEETING_NOT_FOUND));
-        validateUpdateAuthority(meeting, member);
+        validateMeetingUpdate(meeting, member);
         validateCapacityUpdate(meeting, command.maxParticipants());
         meeting.updateDetails(
                 command.name() == null ? meeting.getName() : normalizeRequired(command.name()),
@@ -197,10 +198,11 @@ public class MeetingService {
         return cleanupTaskId;
     }
 
-    private void validateUpdateAuthority(Meeting meeting, AuthenticatedMember member) {
+    private void validateMeetingUpdate(Meeting meeting, AuthenticatedMember member) {
         if (!meeting.getHostUser().getId().equals(member.userId())) {
             throw new MoyeoException(MeetingErrorCode.MEETING_UPDATE_FORBIDDEN);
         }
+        validateNotFinallyConfirmed(meeting);
     }
 
     private void validateCapacityUpdate(Meeting meeting, Integer requestedCapacity) {
@@ -208,8 +210,7 @@ public class MeetingService {
             return;
         }
         long participantCount = meetingParticipantRepository.countByMeetingId(meeting.getId());
-        if (meeting.getStatus() == com.moyeo.domain.meeting.MeetingStatus.CONFIRMED
-                || participantCount >= meeting.getMaxParticipants()) {
+        if (participantCount >= meeting.getMaxParticipants()) {
             throw new MoyeoException(MeetingErrorCode.MEETING_CAPACITY_UPDATE_LOCKED);
         }
         if (requestedCapacity < participantCount) {
@@ -224,6 +225,7 @@ public class MeetingService {
         Meeting meeting = meetingRepository.findByIdForUpdate(meetingId)
                 .orElseThrow(() -> new MoyeoException(CommonErrorCode.INVALID_REQUEST));
         validateCoverModificationAuthority(meeting, member);
+        validateNotFinallyConfirmed(meeting);
         if (meeting.getCoverImageKey() != null) return false;
         meeting.changeCoverImageKey(upload.objectKey());
         return true;
@@ -236,6 +238,7 @@ public class MeetingService {
         Meeting meeting = meetingRepository.findByIdForUpdate(meetingId)
                 .orElseThrow(() -> new MoyeoException(CommonErrorCode.INVALID_REQUEST));
         validateCoverModificationAuthority(meeting, member);
+        validateNotFinallyConfirmed(meeting);
         Long cleanupTaskId = meetingCoverCleanupProcessor.createDeletionTask(meeting.getCoverImageKey());
         meeting.changeCoverImageKey(upload.objectKey());
         return new CoverReplacement(new MeetingCoverResult(MeetingCoverUrl.from(meeting)), cleanupTaskId);
@@ -248,6 +251,7 @@ public class MeetingService {
         Meeting meeting = meetingRepository.findByIdForUpdate(meetingId)
                 .orElseThrow(() -> new MoyeoException(CommonErrorCode.INVALID_REQUEST));
         validateCoverModificationAuthority(meeting, member);
+        validateNotFinallyConfirmed(meeting);
         String previousKey = meeting.getCoverImageKey();
         if (previousKey == null) {
             throw new MoyeoException(MeetingCoverErrorCode.MEETING_COVER_IMAGE_NOT_FOUND);
@@ -873,11 +877,15 @@ public class MeetingService {
         if (!meeting.getHostUser().getId().equals(member.userId())) {
             throw new MoyeoException(MeetingErrorCode.MEETING_CONFIRMATION_FORBIDDEN);
         }
-        if (meeting.getStatus() == com.moyeo.domain.meeting.MeetingStatus.CONFIRMED) {
-            throw new MoyeoException(MeetingErrorCode.MEETING_ALREADY_CONFIRMED);
-        }
+        validateNotFinallyConfirmed(meeting);
         if (meetingParticipantRepository.countByMeetingId(meeting.getId()) < 2) {
             throw new MoyeoException(MeetingErrorCode.MEETING_CONFIRMATION_NOT_READY);
+        }
+    }
+
+    private void validateNotFinallyConfirmed(Meeting meeting) {
+        if (meeting.getStatus() == com.moyeo.domain.meeting.MeetingStatus.CONFIRMED) {
+            throw new MoyeoException(MeetingErrorCode.MEETING_ALREADY_CONFIRMED);
         }
     }
 

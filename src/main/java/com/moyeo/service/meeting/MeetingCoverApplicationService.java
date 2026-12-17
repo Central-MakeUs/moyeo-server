@@ -61,7 +61,7 @@ public class MeetingCoverApplicationService {
         }
         MeetingCoverUpload upload = null;
         if (replacingCover) {
-            meetingService.validateUpdateAuthority(meetingId, member);
+            meetingService.validateMeetingUpdate(meetingId, member);
             upload = upload(coverImage);
         }
         Long cleanupTaskId;
