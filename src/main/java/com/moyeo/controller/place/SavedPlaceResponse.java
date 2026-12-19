@@ -7,7 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
 
-@Schema(description = "회원이 저장한 장소 스냅샷입니다. `alias`만 수정할 수 있으며 검색 결과에서 가져온 나머지 위치 정보는 생성 후 변경되지 않습니다.")
+@Schema(description = "회원이 저장한 장소 스냅샷입니다. `alias`와 `category`를 수정할 수 있으며 검색 결과에서 가져온 위치 정보는 생성 후 변경되지 않습니다.")
 public record SavedPlaceResponse(
         @Schema(description = "저장 장소 ID", example = "1") Long id,
         @Schema(description = "회원이 지정한 장소 별칭", example = "회사") String alias,
@@ -18,7 +18,7 @@ public record SavedPlaceResponse(
         )
         DeparturePlaceType type,
         @Schema(
-                description = "회원이 지정한 장소 용도입니다. 프론트엔드는 이 값으로 아이콘을 표시합니다.",
+                description = "회원이 지정한 장소 용도입니다. HOME은 집, WORK는 회사, OTHER는 직접 입력을 의미하며 프론트엔드는 이 값으로 아이콘을 표시합니다.",
                 allowableValues = {"HOME", "WORK", "OTHER"},
                 example = "WORK"
         )

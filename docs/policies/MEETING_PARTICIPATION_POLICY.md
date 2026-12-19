@@ -505,16 +505,20 @@ The departure-place reverse-geocoding endpoint accepts a WGS84 latitude and long
   category is optional in a create request; when omitted, the server stores
   `OTHER`. The category is returned to clients so they can display the matching
   icon.
-- The alias is required, contains 1 to 30 characters after trimming, and is the
-  only mutable place field. To replace the selected location snapshot, delete
-  the saved place and create a new one from a search result.
+- The alias is required and contains 1 to 30 characters after trimming. The
+  alias and category are mutable through `PATCH /api/me/places/{savedPlaceId}`.
+  The request requires the alias and optionally accepts `HOME` (home), `WORK`
+  (work), or `OTHER` (custom input) as the category. Omitting the category or
+  sending null preserves the existing category. To replace the selected
+  location snapshot, delete the saved place and create a new one from a search
+  result.
 - Saved places are returned newest first, with the ID as the stable tie-breaker.
 - Duplicate places are allowed. Do not add a uniqueness constraint for member,
   address, coordinates, display name, or alias.
 - The current saved-place count is unlimited. A later confirmed limit must be
   enforced in the application service and API error contract without requiring
   a saved-place schema redesign.
-- Members may create, list, rename, and delete only their own saved places.
+- Members may create, list, update, and delete only their own saved places.
   Access to another member's saved-place ID is returned as not found.
 
 ## Deferred Policies

@@ -70,6 +70,7 @@ class MyPlaceControllerTest {
                         .content(objectMapper.writeValueAsString(Map.of("alias", "  새 회사  "))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.alias").value("새 회사"))
+                .andExpect(jsonPath("$.category").value("OTHER"))
                 .andExpect(jsonPath("$.displayName").value("강남파이낸스센터"))
                 .andExpect(jsonPath("$.latitude").value(37.500028))
                 .andExpect(jsonPath("$.createdAt").doesNotExist())
@@ -96,7 +97,7 @@ class MyPlaceControllerTest {
         mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
                         .header("Authorization", bearer(otherToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("alias", "침범"))))
+                        .content(objectMapper.writeValueAsString(Map.of("alias", "침범", "category", "WORK"))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SAVED_PLACE_NOT_FOUND"));
 
@@ -108,7 +109,68 @@ class MyPlaceControllerTest {
         mockMvc.perform(get("/api/me/places")
                         .header("Authorization", bearer(ownerToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.places[0].id").value(savedPlaceId));
+                .andExpect(jsonPath("$.places[0].id").value(savedPlaceId))
+                .andExpect(jsonPath("$.places[0].alias").value("집"))
+                .andExpect(jsonPath("$.places[0].category").value("OTHER"));
+    }
+
+    @Test
+    void memberCanUpdateAliasAndCategoryWithoutChangingTheLocation() throws Exception {
+        String accessToken = signupAndGetAccessToken("saved-place-update");
+        long savedPlaceId = savePlace(accessToken, "집", SavedPlaceCategory.HOME).get("id").asLong();
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "  새 회사  ", "category": "WORK" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(savedPlaceId))
+                .andExpect(jsonPath("$.alias").value("새 회사"))
+                .andExpect(jsonPath("$.category").value("WORK"))
+                .andExpect(jsonPath("$.type").value("PLACE"))
+                .andExpect(jsonPath("$.displayName").value("강남파이낸스센터"))
+                .andExpect(jsonPath("$.address").value("서울 강남구 테헤란로 152"))
+                .andExpect(jsonPath("$.roadAddress").value("서울 강남구 테헤란로 152"))
+                .andExpect(jsonPath("$.jibunAddress").value("서울 강남구 역삼동 737"))
+                .andExpect(jsonPath("$.latitude").value(37.500028))
+                .andExpect(jsonPath("$.longitude").value(127.036502));
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "회사 별칭" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alias").value("회사 별칭"))
+                .andExpect(jsonPath("$.category").value("WORK"));
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "회사", "category": null }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("WORK"));
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "카페", "category": "OTHER" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("OTHER"));
+
+        mockMvc.perform(get("/api/me/places")
+                        .header("Authorization", bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.places[0].id").value(savedPlaceId))
+                .andExpect(jsonPath("$.places[0].alias").value("카페"))
+                .andExpect(jsonPath("$.places[0].category").value("OTHER"));
     }
 
     @Test
@@ -155,6 +217,31 @@ class MyPlaceControllerTest {
                         .content("{\"alias\":\"\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_VALIDATION_FAILED"));
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "카페", "category": "INVALID" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_REQUEST"));
+
+        mockMvc.perform(patch("/api/me/places/{savedPlaceId}", savedPlaceId)
+                        .header("Authorization", bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "alias": "카페", "category": 1 }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_REQUEST"));
+
+        mockMvc.perform(get("/api/me/places")
+                        .header("Authorization", bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.places[0].alias").value("집"))
+                .andExpect(jsonPath("$.places[0].category").value("OTHER"));
     }
 
     @Test
@@ -190,6 +277,14 @@ class MyPlaceControllerTest {
                 .andExpect(jsonPath("$['paths']['/api/me/places']['get']['description']",
                         containsString("저장 시각이 같으면")))
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']").exists())
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['required']", hasItem("alias")))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['required']", not(hasItem("category"))))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("HOME")))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("WORK")))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("OTHER")))
+                .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['requestBody']['content']['application/json']['examples']['WORK']['value']['category']").value("WORK"))
+                .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['responses']['400']['content']['application/problem+json']['examples']['COMMON_MALFORMED_REQUEST']['value']['code']").value("COMMON_MALFORMED_REQUEST"))
+                .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['responses']['200']['headers']['X-Trace-Id']['schema']['format']").value("uuid"))
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['delete']").exists())
                 .andExpect(jsonPath("$['paths']['/api/me/places']['get']['security'][0]['bearerAuth']").exists())
                 .andExpect(jsonPath("$['components']['schemas']['SavePlaceRequest']['required']",

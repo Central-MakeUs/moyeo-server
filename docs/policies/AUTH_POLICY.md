@@ -213,7 +213,7 @@ entry.
   takes precedence and the invite code is ignored.
 - Invite-code access rejects an unknown invite code before calling the external
   search provider. It does not create or authenticate a guest participant.
-- Member saved-place create, list, rename, and delete APIs require a valid Access
+- Member saved-place create, list, update, and delete APIs require a valid Access
   JWT and do not accept meeting invite-code access.
 
 ## Account Withdrawal
@@ -323,7 +323,7 @@ AUTH-005: An authenticated service user may withdraw through
 - Serialize withdrawal with meeting creation, member meeting join/leave,
   authenticated host/member participation-response updates, meeting-scoped
   nickname updates, host meeting deletion, saved-place
-  create/rename/delete, and member search-history writes by locking the active
+  create/update/delete, and member search-history writes by locking the active
   `User` row first. When one of these flows also requires another row lock, keep
   the order `User` first, followed by the affected resource, to avoid opposite
   lock ordering.

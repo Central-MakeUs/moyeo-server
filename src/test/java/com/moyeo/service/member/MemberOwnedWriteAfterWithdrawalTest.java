@@ -148,7 +148,7 @@ class MemberOwnedWriteAfterWithdrawalTest {
         );
 
         assertAuthenticationRequired(() ->
-                savedPlaceService.rename(userId, placeToRename.id(), "변경 차단"));
+                savedPlaceService.update(userId, placeToRename.id(), "변경 차단", SavedPlaceCategory.HOME));
         assertAuthenticationRequired(() ->
                 savedPlaceService.delete(userId, placeToDelete.id()));
 
@@ -189,7 +189,7 @@ class MemberOwnedWriteAfterWithdrawalTest {
             CompletableFuture<Throwable> renameFailure = CompletableFuture.supplyAsync(
                     () -> captureFailure(() -> {
                         placeWritesStarted.countDown();
-                        savedPlaceService.rename(userId, placeToRename.id(), "변경 차단");
+                        savedPlaceService.update(userId, placeToRename.id(), "변경 차단", SavedPlaceCategory.HOME);
                     }),
                     executor
             );

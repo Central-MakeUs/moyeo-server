@@ -48,10 +48,10 @@ public class SavedPlaceService {
     }
 
     @Transactional
-    public SavedPlaceResult rename(Long userId, Long savedPlaceId, String alias) {
+    public SavedPlaceResult update(Long userId, Long savedPlaceId, String alias, SavedPlaceCategory category) {
         findActiveUserForUpdate(userId);
         SavedPlace place = findOwnedPlace(userId, savedPlaceId);
-        place.rename(alias);
+        place.update(alias, category);
         savedPlaceRepository.flush();
         return SavedPlaceResult.from(place);
     }

@@ -120,8 +120,11 @@ public class SavedPlace {
         this.longitude = longitude;
     }
 
-    public void rename(String alias) {
+    public void update(String alias, SavedPlaceCategory category) {
         this.alias = alias.strip();
+        if (category != null) {
+            this.category = category;
+        }
     }
 
     @PrePersist
