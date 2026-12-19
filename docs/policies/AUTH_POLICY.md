@@ -151,9 +151,18 @@ entry.
 - `GET /api/users/me/profile-image` returns the authenticated member's photo as
   JPEG with `Cache-Control: private, no-store`. A missing photo returns `404
   MEMBER_PROFILE_IMAGE_NOT_FOUND`; a storage failure returns `503
-  MEMBER_PROFILE_IMAGE_UNAVAILABLE`. Both operations resolve the member from
-  the Bearer token. The client can fetch the photo again after saving or after
-  an upload whose outcome is uncertain.
+  MEMBER_PROFILE_IMAGE_UNAVAILABLE`. The client can fetch the photo again after
+  saving or after an upload whose outcome is uncertain.
+- `DELETE /api/users/me/profile-image` removes the member's own photo without a
+  request body. It returns `204` after the photo reference is cleared, including
+  when the member already has no photo. The member's account and profile color
+  are preserved. Save the object cleanup task in the same database transaction
+  as the reference change, using the same active-user row lock as replacement
+  and withdrawal. Attempt S3 cleanup after commit and retry pending tasks if
+  deletion fails. The photo is no longer available through `GET` once its
+  reference is cleared.
+- Photo upload, retrieval, and deletion resolve the member from the Bearer
+  token and require completed nickname onboarding.
 - Initial upload limits reuse the server's existing image processing budget:
   JPEG or PNG input, 10 MiB, 8,000 pixels per side, and 13,000,000 pixels total.
   The server stores a resized JPEG derivative and discards the original.

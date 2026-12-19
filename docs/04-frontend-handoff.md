@@ -9,6 +9,7 @@
 - `PUT /api/users/me/profile-image`는 Bearer 인증과 `multipart/form-data`의 `image` 파일 한 장을 받습니다. `204`를 받으면 사진을 다시 조회합니다.
 - `GET /api/users/me/profile-image`는 Bearer 인증으로 JPEG 파일을 반환합니다. 기존 인증 Axios로 Blob을 받아 표시하고, 사진 교체나 세션 종료 시 이전 표시 데이터를 해제합니다.
 - `404 MEMBER_PROFILE_IMAGE_NOT_FOUND`에는 기본 아바타를 표시합니다. 저장 타임아웃으로 반영 여부가 불명확할 때도 같은 `GET`으로 최신 사진을 확인합니다.
+- `DELETE /api/users/me/profile-image`는 Bearer 인증으로 요청 본문 없이 호출합니다. 사진이 이미 없어도 `204`를 반환합니다. `204`를 받으면 표시 중인 사진 Blob URL을 해제하고 기본 아바타를 표시합니다.
 
 ## 1. 카카오 로그인 실패 안내 구분
 

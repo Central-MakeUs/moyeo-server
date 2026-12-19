@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -201,6 +202,24 @@ public class MemberProfileImageController {
             throw new MoyeoException(CommonErrorCode.VALIDATION_FAILED);
         }
         profileImages.save(member.userId(), images.getFirst());
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping
+    @Operation(summary = "내 프로필 사진 삭제", description = "요청 본문 없이 인증된 회원 본인의 사진을 삭제합니다. "
+            + "이미 사진이 없는 경우에도 성공합니다.")
+    @ApiResponse(responseCode = "204", description = "사진이 삭제됐거나 이미 없습니다. 응답 본문은 없습니다.")
+    @ApiResponse(responseCode = "401", description = "토큰 누락, 만료 또는 인증 실패",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(type = "object"),
+                    examples = @ExampleObject(name = "인증 필요", value = AUTHENTICATION_EXAMPLE)))
+    @ApiResponse(responseCode = "403", description = "최초 닉네임 등록 필요",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(type = "object"),
+                    examples = @ExampleObject(name = "닉네임 등록 필요", value = ONBOARDING_EXAMPLE)))
+    @ApiResponse(responseCode = "500", description = "사진 참조 삭제 또는 정리 작업 기록 중 서버 내부 오류",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(type = "object"),
+                    examples = @ExampleObject(name = "서버 내부 오류", value = INTERNAL_EXAMPLE)))
+    public ResponseEntity<Void> delete(@Parameter(hidden = true) @CurrentMember AuthenticatedMember member) {
+        profileImages.delete(member.userId());
         return ResponseEntity.noContent().build();
     }
 

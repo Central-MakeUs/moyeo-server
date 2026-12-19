@@ -84,13 +84,23 @@ public class MemberProfileImageService {
         cleanup.process(oldImageTaskId);
     }
 
+    public void delete(Long userId) {
+        Long taskId = transaction.execute(status -> {
+            User user = requireOnboarded(users.findActiveByIdForUpdate(userId));
+            Long deletionTaskId = cleanup.createDeletionTask(user.getProfileImageKey());
+            user.changeProfileImageKey(null);
+            return deletionTaskId;
+        });
+        cleanup.process(taskId);
+    }
+
     public byte[] get(Long userId) {
         String firstKey = currentKey(userId);
         Optional<byte[]> image = storage.get(firstKey);
         if (image.isPresent()) {
             return image.get();
         }
-        // A concurrent replacement may have removed the object between the DB read and the S3 read.
+        // A concurrent replacement or deletion may have removed the object after the DB read.
         String currentKey = currentKey(userId);
         if (!currentKey.equals(firstKey)) {
             return storage.get(currentKey).orElseThrow(MemberProfileImageService::storageUnavailable);

@@ -138,11 +138,79 @@ class MemberProfileImageIntegrationTest {
     }
 
     @Test
+    void deletesOnlyTheAuthenticatedMembersPhotoAndAcceptsRepeatedDeletion() throws Exception {
+        String owner = members.createAccessToken("photoRemoval");
+        String other = members.createAccessToken("photoRemovalOther");
+        mvc.perform(upload(owner, image())).andExpect(status().isNoContent());
+        mvc.perform(upload(other, image())).andExpect(status().isNoContent());
+        User before = user("photoRemoval");
+        String otherKey = user("photoRemovalOther").getProfileImageKey();
+
+        mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        mvc.perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MEMBER_PROFILE_IMAGE_NOT_FOUND"));
+
+        User after = user("photoRemoval");
+        assertThat(after.getId()).isEqualTo(before.getId());
+        assertThat(after.getProfileColor()).isEqualTo(before.getProfileColor());
+        assertThat(after.getProfileImageKey()).isNull();
+        assertThat(user("photoRemovalOther").getProfileImageKey()).isEqualTo(otherKey);
+        assertThat(objects).containsOnlyKeys(otherKey);
+        assertThat(tasks.count()).isZero();
+        verify(storage).delete(before.getProfileImageKey());
+    }
+
+    @Test
+    void keepsCleanupPendingWhenDeletingTheProfilePhotoFromStorageFails() throws Exception {
+        String owner = members.createAccessToken("photoRemovalRetry");
+        mvc.perform(upload(owner, image())).andExpect(status().isNoContent());
+        String key = user("photoRemovalRetry").getProfileImageKey();
+        doThrow(new IllegalStateException("storage unavailable")).when(storage).delete(key);
+
+        mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNotFound());
+        assertThat(tasks.findAll()).singleElement().extracting(MemberProfileImageCleanupTask::getObjectKey).isEqualTo(key);
+        assertThat(objects).containsKey(key);
+
+        doAnswer(call -> {
+            objects.remove(key);
+            return null;
+        }).when(storage).delete(key);
+        cleanup.retryPending();
+        assertThat(objects).isEmpty();
+        assertThat(tasks.count()).isZero();
+    }
+
+    @Test
+    void keepsTheProfilePhotoWhenRecordingItsDeletionFails() throws Exception {
+        String owner = members.createAccessToken("photoRemovalRollback");
+        mvc.perform(upload(owner, image())).andExpect(status().isNoContent());
+        String key = user("photoRemovalRollback").getProfileImageKey();
+        doThrow(new IllegalStateException("task insert failed")).when(tasks).saveAndFlush(any(MemberProfileImageCleanupTask.class));
+
+        mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"));
+        assertThat(user("photoRemovalRollback").getProfileImageKey()).isEqualTo(key);
+        verify(storage, never()).delete(key);
+    }
+
+    @Test
     void rejectsUnauthenticatedPendingAndInvalidUploads() throws Exception {
         String pending = members.createPendingAccessToken();
         String owner = members.createAccessToken("photoInput");
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         mvc.perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + pending)).andExpect(status().isForbidden());
+        mvc.perform(delete(PATH)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+        mvc.perform(delete(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + pending)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ONBOARDING_REQUIRED"));
         mvc.perform(multipart(HttpMethod.PUT, PATH).file(image())).andExpect(status().isUnauthorized());
         mvc.perform(upload(pending, image())).andExpect(status().isForbidden());
         mvc.perform(multipart(HttpMethod.PUT, PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
@@ -377,6 +445,11 @@ class MemberProfileImageIntegrationTest {
                 .andExpect(jsonPath(resource + ".put.responses['204'].content").doesNotExist())
                 .andExpect(jsonPath(resource + ".put.responses['413'].description")
                         .value(org.hamcrest.Matchers.containsString("멀티파트 파트 수")))
+                .andExpect(jsonPath(resource + ".delete.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(resource + ".delete.parameters").doesNotExist())
+                .andExpect(jsonPath(resource + ".delete.requestBody").doesNotExist())
+                .andExpect(jsonPath(resource + ".delete.responses['204'].content").doesNotExist())
+                .andExpect(jsonPath(resource + ".delete.responses['204'].headers['X-Trace-Id'].schema.format").value("uuid"))
                 .andExpect(jsonPath(resource + ".get.responses['200'].content['image/jpeg'].schema.format").value("binary"))
                 .andExpect(jsonPath(resource + ".get.responses['200'].headers['Cache-Control'].schema.example").value("private, no-store"))
                 .andExpect(jsonPath(resource + ".get.responses['404'].headers['Cache-Control'].schema.example").value("private, no-store"))
@@ -391,16 +464,19 @@ class MemberProfileImageIntegrationTest {
         JsonNode operations = objectMapper.readTree(openApi).path("paths").path(PATH);
         JsonNode put = operations.path("put").path("responses");
         JsonNode get = operations.path("get").path("responses");
+        JsonNode delete = operations.path("delete").path("responses");
 
         assertProblemExamples(put, "400", CommonErrorCode.MALFORMED_REQUEST,
                 CommonErrorCode.MISSING_REQUIRED_VALUE, CommonErrorCode.VALIDATION_FAILED);
         assertProblemExamples(put, "413", CommonErrorCode.PAYLOAD_TOO_LARGE);
         assertProblemExamples(put, "415", CommonErrorCode.UNSUPPORTED_MEDIA_TYPE);
         assertProblemExamples(get, "404", MemberProfileImageErrorCode.MEMBER_PROFILE_IMAGE_NOT_FOUND);
-        for (JsonNode responses : List.of(put, get)) {
+        for (JsonNode responses : List.of(put, get, delete)) {
             assertProblemExamples(responses, "401", AuthenticationErrorCode.AUTHENTICATION_REQUIRED);
             assertProblemExamples(responses, "403", AuthenticationErrorCode.ONBOARDING_REQUIRED);
             assertProblemExamples(responses, "500", CommonErrorCode.INTERNAL_SERVER_ERROR);
+        }
+        for (JsonNode responses : List.of(put, get)) {
             assertProblemExamples(responses, "503", MemberProfileImageErrorCode.MEMBER_PROFILE_IMAGE_UNAVAILABLE);
         }
     }
