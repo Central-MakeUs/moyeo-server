@@ -6,6 +6,7 @@ import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
@@ -16,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -60,6 +62,31 @@ public class OpenApiConfig {
                     new SecurityRequirement()
             ));
         };
+    }
+
+    @Bean
+    public OpenApiCustomizer savedPlaceUpdateSchemaCustomizer() {
+        return openApi -> {
+            Schema<?> request = openApi.getComponents().getSchemas().get("RenameSavedPlaceRequest");
+            if (request == null) {
+                return;
+            }
+
+            // @NotBlank rejects an empty alias after trimming.
+            request.getProperties().get("alias").setMinLength(1);
+
+            // OpenAPI 3.1 requires null in the enum as well as the property's types.
+            Schema<?> category = request.getProperties().get("category");
+            includeNullEnumValue(category);
+        };
+    }
+
+    private static <T> void includeNullEnumValue(Schema<T> schema) {
+        List<T> values = new ArrayList<>(schema.getEnum());
+        if (!values.contains(null)) {
+            values.add(null);
+            schema.setEnum(values);
+        }
     }
 
     @Bean

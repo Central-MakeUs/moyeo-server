@@ -18,7 +18,9 @@ import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -279,9 +281,15 @@ class MyPlaceControllerTest {
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']").exists())
                 .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['required']", hasItem("alias")))
                 .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['required']", not(hasItem("category"))))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['alias']['minLength']").value(1))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['alias']['maxLength']").value(30))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['type']", hasItem("string")))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['type']", hasItem("null")))
                 .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("HOME")))
                 .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("WORK")))
                 .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem("OTHER")))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasItem(nullValue())))
+                .andExpect(jsonPath("$['components']['schemas']['RenameSavedPlaceRequest']['properties']['category']['enum']", hasSize(4)))
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['requestBody']['content']['application/json']['examples']['WORK']['value']['category']").value("WORK"))
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['responses']['400']['content']['application/problem+json']['examples']['COMMON_MALFORMED_REQUEST']['value']['code']").value("COMMON_MALFORMED_REQUEST"))
                 .andExpect(jsonPath("$['paths']['/api/me/places/{savedPlaceId}']['patch']['responses']['200']['headers']['X-Trace-Id']['schema']['format']").value("uuid"))
